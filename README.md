@@ -80,7 +80,7 @@ For local development we'll assume a couple of things:
 
 1. You have a working Ruby installation
 2. You have bundler installed
-3. You have Docker installed
+3. You have a container runtime for Postgres: Apple's [container](https://github.com/apple/container) CLI on Apple silicon (`brew install container`, macOS 26+), or Docker anywhere
 
 Additionally, this app assumes you've got access to the 1Password account where the secrets are stored. Eventually these will live in a repository owned by GoInvo.
 
@@ -95,12 +95,14 @@ gem install kamal
 kamal envify --skip-push
 ##########################################################################
 
-docker compose up --detach
+bin/services
 bin/rails db:setup
 bin/dev
 ```
 
-`docker compose up` publishes Postgres on a free localhost port picked by Docker, so it won't clash with other projects' databases. `config/database.yml` asks `docker compose port db 5432` for that port in development and test. Set `DB_PORT` to pin the port instead (Compose publishes on it, and Rails connects to it). You still need `DB_USERNAME=postgres` and `POSTGRES_PASSWORD` in your environment. `DB_HOST` defaults to `localhost`.
+`bin/services` starts Postgres and waits until it accepts connections; `bin/setup` and `bin/dev` run it for you. On Apple silicon with Apple's `container` CLI installed, it runs Postgres in a container named `staffplan-postgres` (`container stop staffplan-postgres` stops it, `container logs staffplan-postgres` shows its logs). Anywhere else it falls back to the `db` service in `docker-compose.yml`.
+
+Either way Postgres is published on a free localhost port picked when it's first created, so it won't clash with other projects' databases. `config/database.yml` asks `bin/services port` for that port in development and test. Set `DB_PORT` to pin the port instead (Postgres is published on it, and Rails connects to it). You still need `DB_USERNAME=postgres` and `POSTGRES_PASSWORD` in your environment. `DB_HOST` defaults to `localhost`.
 
 Ensure that the test suite runs and is green. `bin/ci` runs the same steps as GitHub CI (`config/ci.rb`): `bin/setup --skip-server`, rubocop, the importmap audit, a Tailwind build, `bin/rails test`, and `bin/rails test:system`.
 

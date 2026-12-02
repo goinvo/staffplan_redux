@@ -1,0 +1,130 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Runs the local Postgres that development and test use: in Apple's `container` runtime
+# (https://github.com/apple/container) on Apple silicon when its CLI is installed, otherwise as
+# the `db` service in docker-compose.yml.
+#
+#   bin/services        start Postgres (idempotent) and wait until it accepts connections
+#   bin/services port   print the localhost port it's published on (config/database.yml reads it)
+
+require "open3"
+
+APP_ROOT = File.expand_path("..", __dir__)
+COMPOSE_FILE = File.join(APP_ROOT, "docker-compose.yml")
+COMPOSE = ["docker", "compose", "--file", COMPOSE_FILE].freeze
+NAME = "staffplan-postgres"
+VOLUME = "staffplan-postgres-data"
+DATA_DIR = "/var/lib/postgresql/data"
+
+def apple_silicon?
+  RUBY_PLATFORM.include?("darwin") && capture("sysctl", "-n", "hw.optional.arm64")&.strip == "1"
+end
+
+def apple_container?
+  apple_silicon? && ENV.fetch("PATH", "").split(File::PATH_SEPARATOR).any? { |dir| File.executable?(File.join(dir, "container")) }
+end
+
+def capture(*cmd)
+  out, status = Open3.capture2(*cmd, err: File::NULL)
+  out if status.success?
+rescue SystemCallError
+  nil
+end
+
+def run!(*cmd, **)
+  system(*cmd, **) || abort("Failed: #{cmd.join(" ")}")
+end
+
+def container_port
+  require "json"
+
+  info = capture("container", "inspect", NAME) or return
+  JSON.parse(info).dig(0, "configuration", "publishedPorts")&.find { |port| port["containerPort"] == 5432 }&.fetch("hostPort")
+end
+
+def compose_port
+  capture(*COMPOSE, "port", "db", "5432")&.[](/\d+$/)
+end
+
+def containers(*flags)
+  capture("container", "list", "--quiet", *flags).to_s.split
+end
+
+def free_port
+  require "socket"
+
+  TCPServer.open("127.0.0.1", 0) { |server| server.addr[1] }
+end
+
+def ensure_port_free!(port)
+  pid_line = capture("lsof", "-nP", "-iTCP:#{port}", "-sTCP:LISTEN").to_s.lines[1] or return
+  command, pid = pid_line.split
+  abort "Port #{port} is already in use by #{command} (pid #{pid}). Stop it, then re-run bin/services."
+end
+
+def image
+  require "yaml"
+
+  YAML.load_file(COMPOSE_FILE).dig("services", "db", "image")
+end
+
+def start_container
+  capture("container", "system", "status") || run!("container", "system", "start", "--enable-kernel-install")
+
+  if containers("--all").include?(NAME)
+    port = container_port
+    if ENV["DB_PORT"] && ENV["DB_PORT"].to_i != port
+      abort "#{NAME} is published on port #{port}, not DB_PORT=#{ENV["DB_PORT"]}. Unset DB_PORT, or recreate it " \
+            "(its data volume is kept): container rm --force #{NAME} && bin/services"
+    end
+
+    unless containers.include?(NAME)
+      ensure_port_free!(port)
+      puts "Starting #{NAME} on localhost:#{port}..."
+      run!("container", "start", NAME, out: File::NULL)
+    end
+  else
+    port = Integer(ENV.fetch("DB_PORT") { free_port })
+    ensure_port_free!(port)
+    puts "Creating #{NAME} (#{image}) on localhost:#{port}..."
+    capture("container", "volume", "inspect", VOLUME) || run!("container", "volume", "create", VOLUME, out: File::NULL)
+    run!(
+      "container", "run", "--detach", "--name", NAME,
+      "--publish", "127.0.0.1:#{port}:5432",
+      "--volume", "#{VOLUME}:#{DATA_DIR}",
+      "--env", "PGDATA=#{DATA_DIR}/pgdata",
+      "--env", "POSTGRES_PASSWORD=#{ENV.fetch("POSTGRES_PASSWORD", "postgres")}",
+      image,
+      out: File::NULL
+    )
+  end
+
+  60.times do
+    return if system("container", "exec", NAME, "pg_isready", "--quiet", "--host", "127.0.0.1", "--username", "postgres", err: File::NULL)
+
+    sleep 1
+  end
+  abort "Postgres in #{NAME} did not become ready. Check: container logs #{NAME}"
+end
+
+def start_compose
+  warn "Apple's container CLI isn't installed (brew install container), so Postgres runs in Docker Compose." if apple_silicon?
+  run!(*COMPOSE, "up", "--detach", "--wait", "db")
+end
+
+case ARGV
+in ["port"]
+  port = apple_container? ? container_port : compose_port
+  puts port if port
+in []
+  if ENV["DATABASE_URL"]
+    puts "DATABASE_URL is set, so bin/services isn't starting a local Postgres."
+  elsif apple_container?
+    start_container
+  else
+    start_compose
+  end
+else
+  abort "Usage: bin/services [port]"
+end

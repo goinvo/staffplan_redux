@@ -10,8 +10,10 @@ StaffPlan Redux is a Rails 8.1 application for staff planning and project manage
 
 ### Development Server
 ```bash
-bin/dev                 # Starts Rails server, Tailwind CSS watcher, SolidQueue jobs, and Stripe webhook listener
+bin/dev                 # Starts Postgres (bin/services), then Rails server, Tailwind CSS watcher, SolidQueue jobs, and Stripe webhook listener
 bin/rails server        # Start just the Rails server on port 3000
+bin/services            # Start local Postgres: Apple `container` on Apple silicon if installed, else docker-compose.yml's db
+bin/services port       # Print the localhost port Postgres is published on (config/database.yml reads it)
 ```
 
 ### Testing
@@ -95,7 +97,7 @@ WorkWeek objects are created but not persisted when displaying empty weeks in th
 
 ### Rails-specific Considerations
 - Using Rails 8.1 with Ruby 4.0 (exact versions in `Gemfile.lock` and `.ruby-version`)
-- PostgreSQL database
+- PostgreSQL database; locally it runs in Apple's `container` runtime (falling back to Docker Compose), managed by `bin/services`
 - Tailwind CSS for styling
 - ImportMaps for JavaScript (no Webpack/Node build step)
 - Turbo and Stimulus for interactivity

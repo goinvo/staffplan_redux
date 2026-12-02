@@ -10,6 +10,11 @@ services:
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
       - DB_HOST=${DB_HOST}
       - DB_USERNAME=${DB_USERNAME}
+    healthcheck:
+      test: ["CMD", "pg_isready", "--host", "127.0.0.1", "--username", "postgres"]
+      interval: 10s
+      start_period: 30s
+      start_interval: 1s
     container_name: staffplan-postgres
 
 #  localstack:
