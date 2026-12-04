@@ -31,7 +31,7 @@ gem 'turbo-rails'
 # Windows does not include zoneinfo files, so bundle the tzinfo-data gem
 gem 'csv'
 gem 'paper_trail'
-gem 'passwordless', '~> 1.8'
+gem 'passwordless', '~> 1.10'
 gem 'tzinfo-data', platforms: %i[windows jruby]
 gem 'view_component'
 
