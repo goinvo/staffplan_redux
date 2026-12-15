@@ -97,7 +97,8 @@ WorkWeek objects are created but not persisted when displaying empty weeks in th
 
 ### Rails-specific Considerations
 - Using Rails 8.1 with Ruby 4.0 (exact versions in `Gemfile.lock` and `.ruby-version`)
-- PostgreSQL database; locally it runs in Apple's `container` runtime (falling back to Docker Compose), managed by `bin/services`
+- PostgreSQL database; locally it runs in Apple's `container` runtime (falling back to Docker Compose), managed by `bin/services`: a `postgres` container on localhost:5432 shared with other local apps
+- Each linked git worktree has its own databases (`staffplan_redux_development-<worktree>` etc., named by `config/worktree.rb`). Remove a worktree with `wt remove`, whose pre-remove hook drops them; if you remove one any other way, first run `bin/rails db:drop_worktree` in it
 - Tailwind CSS for styling
 - ImportMaps for JavaScript (no Webpack/Node build step)
 - Turbo and Stimulus for interactivity

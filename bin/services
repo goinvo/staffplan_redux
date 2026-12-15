@@ -5,6 +5,10 @@
 # (https://github.com/apple/container) on Apple silicon when its CLI is installed, otherwise as
 # the `db` service in docker-compose.yml.
 #
+# The Apple container is shared: other local Rails apps start this same container on localhost:5432
+# (each keeps its own databases in it), so it has a generic name. Keep NAME, IMAGE, VOLUME, PORT and
+# the `container run` arguments in step with their copies.
+#
 #   bin/services        start Postgres (idempotent) and wait until it accepts connections
 #   bin/services port   print the localhost port it's published on (config/database.yml reads it)
 
@@ -13,9 +17,10 @@ require "open3"
 APP_ROOT = File.expand_path("..", __dir__)
 COMPOSE_FILE = File.join(APP_ROOT, "docker-compose.yml")
 COMPOSE = ["docker", "compose", "--file", COMPOSE_FILE].freeze
-NAME = "staffplan-postgres"
-VOLUME = "staffplan-postgres-data"
-DATA_DIR = "/var/lib/postgresql/data"
+NAME = "postgres"
+IMAGE = "postgres:18"
+VOLUME = "postgres-data"
+PORT = 5432
 
 def apple_silicon?
   RUBY_PLATFORM.include?("darwin") && capture("sysctl", "-n", "hw.optional.arm64")&.strip == "1"
@@ -51,51 +56,39 @@ def containers(*flags)
   capture("container", "list", "--quiet", *flags).to_s.split
 end
 
-def free_port
-  require "socket"
-
-  TCPServer.open("127.0.0.1", 0) { |server| server.addr[1] }
-end
-
 def ensure_port_free!(port)
   pid_line = capture("lsof", "-nP", "-iTCP:#{port}", "-sTCP:LISTEN").to_s.lines[1] or return
   command, pid = pid_line.split
-  abort "Port #{port} is already in use by #{command} (pid #{pid}). Stop it, then re-run bin/services."
-end
-
-def image
-  require "yaml"
-
-  YAML.load_file(COMPOSE_FILE).dig("services", "db", "image")
+  abort "Port #{port} is already in use by #{command} (pid #{pid}). Stop it (container list shows running containers), " \
+        "then re-run bin/services."
 end
 
 def start_container
+  if ENV["DB_PORT"] && ENV["DB_PORT"].to_i != PORT
+    abort "The shared #{NAME} container is published on port #{PORT}, not DB_PORT=#{ENV["DB_PORT"]}. Unset DB_PORT."
+  end
+
   capture("container", "system", "status") || run!("container", "system", "start", "--enable-kernel-install")
 
   if containers("--all").include?(NAME)
-    port = container_port
-    if ENV["DB_PORT"] && ENV["DB_PORT"].to_i != port
-      abort "#{NAME} is published on port #{port}, not DB_PORT=#{ENV["DB_PORT"]}. Unset DB_PORT, or recreate it " \
-            "(its data volume is kept): container rm --force #{NAME} && bin/services"
-    end
-
     unless containers.include?(NAME)
-      ensure_port_free!(port)
-      puts "Starting #{NAME} on localhost:#{port}..."
+      ensure_port_free!(PORT)
+      puts "Starting #{NAME} on localhost:#{PORT}..."
       run!("container", "start", NAME, out: File::NULL)
     end
   else
-    port = Integer(ENV.fetch("DB_PORT") { free_port })
-    ensure_port_free!(port)
-    puts "Creating #{NAME} (#{image}) on localhost:#{port}..."
+    ensure_port_free!(PORT)
+    puts "Creating #{NAME} (#{IMAGE}) on localhost:#{PORT}..."
     capture("container", "volume", "inspect", VOLUME) || run!("container", "volume", "create", VOLUME, out: File::NULL)
+    # Several apps' servers, job workers and parallel test runs share it, so it gets more than Postgres's
+    # default 100 connections.
     run!(
       "container", "run", "--detach", "--name", NAME,
-      "--publish", "127.0.0.1:#{port}:5432",
-      "--volume", "#{VOLUME}:#{DATA_DIR}",
-      "--env", "PGDATA=#{DATA_DIR}/pgdata",
-      "--env", "POSTGRES_PASSWORD=#{ENV.fetch("POSTGRES_PASSWORD", "postgres")}",
-      image,
+      "--memory", "4g",
+      "--publish", "127.0.0.1:#{PORT}:5432",
+      "--volume", "#{VOLUME}:/var/lib/postgresql",
+      "--env", "POSTGRES_PASSWORD=postgres",
+      IMAGE, "-c", "max_connections=300",
       out: File::NULL
     )
   end

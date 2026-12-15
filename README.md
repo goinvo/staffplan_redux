@@ -100,9 +100,11 @@ bin/rails db:setup
 bin/dev
 ```
 
-`bin/services` starts Postgres and waits until it accepts connections; `bin/setup` and `bin/dev` run it for you. On Apple silicon with Apple's `container` CLI installed, it runs Postgres in a container named `staffplan-postgres` (`container stop staffplan-postgres` stops it, `container logs staffplan-postgres` shows its logs). Anywhere else it falls back to the `db` service in `docker-compose.yml`.
+`bin/services` starts Postgres and waits until it accepts connections; `bin/setup` and `bin/dev` run it for you. On Apple silicon with Apple's `container` CLI installed, it runs Postgres 18 in a container named `postgres` on localhost:5432 (`container stop postgres` stops it, `container logs postgres` shows its logs). That container is shared: other local Rails apps run their databases in it too, each under its own names. Anywhere else it falls back to the `db` service in `docker-compose.yml`, published on a free localhost port picked when it's first created; set `DB_PORT` to pin that port instead (Postgres is published on it, and Rails connects to it).
 
-Either way Postgres is published on a free localhost port picked when it's first created, so it won't clash with other projects' databases. `config/database.yml` asks `bin/services port` for that port in development and test. Set `DB_PORT` to pin the port instead (Postgres is published on it, and Rails connects to it). You still need `DB_USERNAME=postgres` and `POSTGRES_PASSWORD` in your environment. `DB_HOST` defaults to `localhost`.
+`config/database.yml` asks `bin/services port` for the port in development and test. `DB_USERNAME` and `POSTGRES_PASSWORD` default to `postgres`, as `bin/services` creates the container, and `DB_HOST` to `localhost`.
+
+A linked git worktree gets databases of its own (`staffplan_redux_development-<worktree>` and so on, named by `config/worktree.rb`), so worktrees never share or clobber each other's data. `wt remove` drops them through the pre-remove hook in `.config/wt.toml`. If you remove a worktree any other way, first run `bin/rails db:drop_worktree` in it.
 
 Ensure that the test suite runs and is green. `bin/ci` runs the same steps as GitHub CI (`config/ci.rb`): `bin/setup --skip-server`, rubocop, the importmap audit, a Tailwind build, `bin/rails test`, and `bin/rails test:system`.
 
@@ -112,7 +114,7 @@ bin/ci
 
 `bin/ci` needs:
 - the test credentials key (see below)
-- a Postgres it can reach: tests connect to `localhost` as `postgres` with `POSTGRES_PASSWORD` (set `PGPORT` if it isn't on 5432), and `bin/setup` also prepares the development database using `DB_HOST`, `DB_USERNAME` and `POSTGRES_PASSWORD`
+- a Postgres it can reach: tests connect to `localhost` as `postgres` with `POSTGRES_PASSWORD`, default `postgres` (set `PGPORT` if it isn't on 5432), and `bin/setup` also prepares the development database using `DB_HOST`, `DB_USERNAME` and `POSTGRES_PASSWORD`
 - Chrome, for the system tests
 
 Or run the steps individually:

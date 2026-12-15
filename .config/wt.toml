@@ -3,3 +3,10 @@ copy = "wt step copy-ignored"
 
 [[pre-start]]
 direnv = "if [ -f .envrc ] && command -v direnv >/dev/null; then direnv allow; fi"
+
+# Drop the worktree's own databases (config/worktree.rb names them after it) before
+# it goes, so they don't pile up in the local Postgres every app shares. Runs in the
+# worktree being removed, with its own code. A worktree whose code predates
+# lib/tasks/worktree.rake uses the main checkout's databases, so it has none to drop.
+[pre-remove]
+drop-databases = "[ ! -f lib/tasks/worktree.rake ] || { bin/services >/dev/null && bin/rails db:drop_worktree; }"

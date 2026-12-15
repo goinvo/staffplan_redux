@@ -12,6 +12,9 @@
 # Configure Using Gemfile
 # gem "pg"
 #
+# A linked git worktree gets its own databases: config/worktree.rb.
+<% require Rails.root.join("config/worktree").to_s %>
+
 default: &default
   adapter: postgresql
   encoding: unicode
@@ -24,18 +27,19 @@ development_defaults: &development_default
   host: <%= ENV.fetch("DB_HOST", "localhost") %>
   # DB_PORT, else the host port bin/services published Postgres on, else libpq's default
   port: &local_port <%= ENV.fetch("DB_PORT") { `"#{Rails.root.join("bin/services")}" port 2>/dev/null`[/\d+/] rescue nil } %>
-  password: <%= ENV["POSTGRES_PASSWORD"] %>
-  username: <%= ENV["DB_USERNAME"] %>
+  # bin/services creates the local container with these; .envrc or CI may set others
+  password: <%= ENV.fetch("POSTGRES_PASSWORD", "postgres") %>
+  username: <%= ENV.fetch("DB_USERNAME", "postgres") %>
   # libpq's GSSAPI negotiation isn't fork-safe on macOS and crashes SolidQueue's forked workers
   gssencmode: disable
 
 development:
   primary:
     <<: *development_default
-    database: staffplan_redux_development
+    database: staffplan_redux_development<%= Worktree.database_suffix(Rails.root) %>
   queue:
     <<: *development_default
-    database: staffplan_redux_development_queue
+    database: staffplan_redux_development_queue<%= Worktree.database_suffix(Rails.root) %>
     migrations_paths: db/queue_migrate
 
   # The specified database role being used to connect to PostgreSQL.
@@ -73,7 +77,7 @@ test_default: &test_default
   <<: *default
   host: localhost
   port: *local_port
-  password: <%= ENV["POSTGRES_PASSWORD"] %>
+  password: <%= ENV.fetch("POSTGRES_PASSWORD", "postgres") %>
   username: postgres
   # libpq's GSSAPI negotiation isn't fork-safe on macOS and hangs parallel test workers
   gssencmode: disable
@@ -81,10 +85,10 @@ test_default: &test_default
 test:
   primary:
     <<: *test_default
-    database: staffplan_redux_test
+    database: staffplan_redux_test<%= Worktree.database_suffix(Rails.root) %>
   queue:
     <<: *test_default
-    database: staffplan_redux_test_queue
+    database: staffplan_redux_test_queue<%= Worktree.database_suffix(Rails.root) %>
     migrations_paths: db/queue_migrate
 
 # As with config/credentials.yml, you never want to store sensitive information,
